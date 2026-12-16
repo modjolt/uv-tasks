@@ -11,7 +11,7 @@
 
 Give your project's commands a name in `pyproject.toml` and run them with `uv run <name>`, the way `npm run` does. For [uv](https://github.com/astral-sh/uv) **0.13.16**.
 
-Using `uv run` as a task runner is the open request with the most votes in uv's repository: [724 votes](https://github.com/astral-sh/uv/issues/5903) (counted on 2026-12-16). The uv team has said it plans a design of its own. This is not that design, and theirs may look different.
+Using `uv run` as a task runner is the open request with the most votes in uv's repository: [724 votes](https://github.com/astral-sh/uv/issues/5903) (counted on 2026-12-16). In January 2025 a uv maintainer wrote there that its design is on their roadmap. This is not that design, and theirs may look different.
 
 ## Install
 
@@ -45,7 +45,7 @@ ci = { chain = ["lint", "test"] }
 - A task runs in the project's environment, from the folder of the `pyproject.toml` that defines it, also when you are in a subfolder.
 - In a workspace, the tasks of the current member come first, then those of the root.
 
-**What it does not do.** Tasks do not run in a shell: variables are not expanded, and `&&` or `|` in a command is an error that says what to use instead. There are no task dependencies, parallel runs or file watching. A task wins over an installed command with the same name, but not over `python` or an existing script. An ordinary uv does not know `tool.uv.tasks`: people on your team without this mod cannot run the tasks.
+**What it does not do.** Tasks do not run in a shell: variables are not expanded, and `&&` or `|` in a command is an error that says what to use instead. There are no task dependencies, parallel runs or file watching. A task wins over an installed command with the same name, but not over `python` or an existing script. An ordinary uv does not know `tool.uv.tasks`: it warns about the setting, and people on your team without this mod cannot run the tasks.
 
 **Without ModJolt.** It is an ordinary patch. With Rust installed:
 
