@@ -47,6 +47,8 @@ ci = { chain = ["lint", "test"] }
 
 **What it does not do.** Tasks do not run in a shell: variables are not expanded, and `&&` or `|` in a command is an error that says what to use instead. There are no task dependencies, parallel runs or file watching. A task wins over an installed command with the same name, but not over `python` or an existing script. An ordinary uv does not know `tool.uv.tasks`: it prints a warning and may skip the other uv settings in that `pyproject.toml`. Keep that in mind before you commit tasks to a project you share.
 
+**Other ways to do this.** [Poe the Poet](https://github.com/nat-n/poethepoet) and [just](https://github.com/casey/just) run tasks without changing uv, and so does a separate tool that is also called [uv-tasks](https://github.com/krzkaczor/uv-tasks). This mod is not related to them. It is for trying tasks inside uv itself.
+
 **Without ModJolt.** It is an ordinary patch. With Rust installed:
 
 ```bash
