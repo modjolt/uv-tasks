@@ -1,0 +1,115 @@
+{
+  "apexMod": 2,
+  "minEngine": "0.1.0",
+  "madeWith": "0.4.0-rc.6",
+  "id": "uv-tasks",
+  "title": "I want to define tasks in pyproject.toml and run them with uv run, like npm…",
+  "app": "astral-sh/uv",
+  "upstream": "https://github.com/astral-sh/uv",
+  "base": {
+    "ref": "0.13.16",
+    "sha": "8787597ab4842eb878e819fd0620e74ea7188d1e"
+  },
+  "requires": [],
+  "checks": [
+    {
+      "name": "tasks-run",
+      "run": "sh \"$MODJOLT_CHECKS/tasks-run.sh\"",
+      "timeout": 120
+    },
+    {
+      "name": "stock-unchanged",
+      "run": "sh \"$MODJOLT_CHECKS/stock-unchanged.sh\"",
+      "timeout": 120
+    }
+  ],
+  "files": [
+    "crates/uv-project-commands/src/lib.rs",
+    "crates/uv-project-commands/src/run.rs",
+    "crates/uv-project-commands/src/tasks.rs",
+    "crates/uv-settings/src/lib.rs",
+    "crates/uv-settings/src/settings.rs",
+    "crates/uv-workspace/src/lib.rs",
+    "crates/uv-workspace/src/pyproject.rs",
+    "crates/uv-workspace/src/tasks.rs",
+    "crates/uv/src/lib.rs",
+    "crates/uv/tests/project/run.rs",
+    "docs/concepts/projects/run.md",
+    "uv.schema.json"
+  ],
+  "checkChanges": [
+    {
+      "at": "2026-12-16T19:35:06.252Z",
+      "reason": "the checks find the built uv whichever Cargo profile built it; what they test is unchanged",
+      "files": [
+        "checks/lib.sh changed"
+      ]
+    }
+  ],
+  "guards": [
+    "stock-unchanged"
+  ],
+  "evidence": {
+    "state": "verified",
+    "proven": [
+      "tasks-run"
+    ],
+    "guards": [
+      "stock-unchanged"
+    ],
+    "on": {
+      "version": "0.13.16",
+      "commit": "8787597ab4842eb878e819fd0620e74ea7188d1e",
+      "os": "darwin-arm64",
+      "osVersion": "27.3",
+      "date": "2026-12-16"
+    },
+    "record": {
+      "status": "verified",
+      "state": "verified",
+      "ref": "0.13.16",
+      "commit": "8787597ab4842eb878e819fd0620e74ea7188d1e",
+      "content": "8104b49dde4097200ac291565a020a5d4d0ce300d37ae321d981ff8d8a523551",
+      "refKind": "tag",
+      "env": {
+        "os": "darwin",
+        "arch": "arm64",
+        "where": "host",
+        "osVersion": "27.3"
+      },
+      "checks": [
+        {
+          "name": "tasks-run",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "stock-unchanged",
+          "role": "guard",
+          "result": "pass"
+        }
+      ],
+      "date": "2026-12-16",
+      "exact": true
+    }
+  },
+  "setup": {
+    "install": "cargo fetch --locked",
+    "hints": [
+      "checks should run the built program: \"$MODJOLT_BUILD/target/release/<name>\""
+    ],
+    "build": "cargo build --profile fast-build --offline --locked -p uv --bin uv --target-dir \"$MODJOLT_BUILD/target\"",
+    "test": "cargo test --release --offline --locked --target-dir \"$MODJOLT_BUILD/target\""
+  },
+  "hash": "8104b49dde4097200ac291565a020a5d4d0ce300d37ae321d981ff8d8a523551",
+  "listing": {
+    "description": "I want to define tasks in pyproject.toml and run them with uv run, like npm…, for astral-sh/uv 0.13.16. Community mod. Not reviewed by ModJolt. Runs on macOS. Linux not recorded.",
+    "topics": [
+      "vibe-modding",
+      "modjolt-mod",
+      "uv-mod",
+      "uv",
+      "rust"
+    ]
+  }
+}

@@ -1,0 +1,969 @@
+diff --git a/crates/uv-project-commands/src/lib.rs b/crates/uv-project-commands/src/lib.rs
+index 2ac254765d71b94bbe025de4f1553e03a32ac32a..b41dcc89a3e4ec19f2f6172b6fe330078c40b40c 100644
+--- a/crates/uv-project-commands/src/lib.rs
++++ b/crates/uv-project-commands/src/lib.rs
+@@ -18,6 +18,7 @@ pub mod lock;
+ pub mod remove;
+ pub mod run;
+ pub mod sync;
++pub mod tasks;
+ mod toolchain;
+ pub mod tree;
+ pub mod upgrade;
+diff --git a/crates/uv-project-commands/src/run.rs b/crates/uv-project-commands/src/run.rs
+index 60eb44a86d8000b29f69506de60855d607916417..5e6b159d1a70fbb4f69ca4cc22a2ae7b19004d7a 100644
+--- a/crates/uv-project-commands/src/run.rs
++++ b/crates/uv-project-commands/src/run.rs
+@@ -72,7 +72,11 @@ use uv_static::EnvVars;
+ use uv_types::SourceTreeEditablePolicy;
+ use uv_virtualenv::UpgradePolicy;
+ use uv_warnings::warn_user;
+-use uv_workspace::{DiscoveryOptions, VirtualProject, WorkspaceCache, WorkspaceErrorKind};
++use uv_workspace::{
++    DiscoveryOptions, VirtualProject, Workspace, WorkspaceCache, WorkspaceErrorKind,
++};
++
++use crate::tasks::{self, TaskStep};
+ 
+ /// GitHub Gist API response structure
+ #[derive(serde::Deserialize)]
+@@ -1184,14 +1188,39 @@ pub async fn run(
+                 writeln!(printer.stdout(), "- {command}")?;
+             }
+         }
++
++        // List the tasks of the project, if any.
++        if !no_project
++            && let Ok(workspace) = Workspace::discover(
++                project_dir,
++                &DiscoveryOptions::default(),
++                &cache,
++                workspace_cache,
++            )
++            .await
++        {
++            let tasks = tasks::list(&workspace, project_dir);
++            if !tasks.is_empty() {
++                writeln!(
++                    printer.stdout(),
++                    "\nThe following tasks are defined in `tool.uv.tasks`:\n"
++                )?;
++                for (name, help) in tasks {
++                    if let Some(help) = help {
++                        writeln!(printer.stdout(), "- {name}: {help}")?;
++                    } else {
++                        writeln!(printer.stdout(), "- {name}")?;
++                    }
++                }
++            }
++        }
++
+         let help = format!("See `{}` for more information.", "uv run --help".bold());
+         writeln!(printer.stdout(), "\n{help}")?;
+         return Ok(ExitStatus::Error);
+     };
+ 
+     debug!("Running `{command}`");
+-    let mut process = command.as_command(interpreter);
+-    process.envs(env_file_environment);
+ 
+     // Construct the `PATH` environment variable.
+     let new_path = std::env::join_paths(
+@@ -1217,18 +1246,6 @@ pub async fn run(
+                     .flat_map(std::env::split_paths),
+             ),
+     )?;
+-    process.env(EnvVars::PATH, new_path);
+-
+-    // Increment recursion depth counter.
+-    process.env(
+-        EnvVars::UV_RUN_RECURSION_DEPTH,
+-        (recursion_depth + 1).to_string(),
+-    );
+-
+-    // Ensure `VIRTUAL_ENV` is set.
+-    if interpreter.is_virtualenv() {
+-        process.env(EnvVars::VIRTUAL_ENV, interpreter.sys_prefix().as_os_str());
+-    }
+ 
+     #[cfg(unix)]
+     if let Some(limit) = run_rlimit_nofile {
+@@ -1240,14 +1257,57 @@ pub async fn run(
+         })?;
+     }
+ 
+-    // Spawn and wait for completion
+-    // Standard input, output, and error streams are all inherited
+-    // TODO(zanieb): Throw a nicer error message if the command is not found
+-    let handle = process
+-        .spawn()
+-        .with_context(|| format!("Failed to spawn: {}", command.display_executable()))?;
++    // A task can have several commands; anything else is a single one.
++    let steps = match &command {
++        RunCommand::Task(steps) => steps
++            .iter()
++            .map(|step| (&step.command, Some(step)))
++            .collect_vec(),
++        command => vec![(command, None)],
++    };
++
++    let mut status = ExitStatus::Success;
++    for (command, step) in &steps {
++        let mut process = command.as_command(interpreter);
++        if let Some(step) = step {
++            if steps.len() > 1 {
++                writeln!(
++                    printer.stderr(),
++                    "{} {}",
++                    format!("{}:", step.name).bold(),
++                    command.to_string().dimmed()
++                )?;
++            }
++            process.current_dir(&step.root);
++            process.envs(&step.env);
++        }
++        process.envs(env_file_environment.iter().map(|(key, value)| (key, value)));
++        process.env(EnvVars::PATH, &new_path);
++
++        // Increment recursion depth counter.
++        process.env(
++            EnvVars::UV_RUN_RECURSION_DEPTH,
++            (recursion_depth + 1).to_string(),
++        );
++
++        // Ensure `VIRTUAL_ENV` is set.
++        if interpreter.is_virtualenv() {
++            process.env(EnvVars::VIRTUAL_ENV, interpreter.sys_prefix().as_os_str());
++        }
++
++        // Spawn and wait for completion
++        // Standard input, output, and error streams are all inherited
++        // TODO(zanieb): Throw a nicer error message if the command is not found
++        let handle = process
++            .spawn()
++            .with_context(|| format!("Failed to spawn: {}", command.display_executable()))?;
+ 
+-    run_to_completion(handle).await
++        status = run_to_completion(handle).await?;
++        if !matches!(status, ExitStatus::Success | ExitStatus::External(0)) {
++            break;
++        }
++    }
++    Ok(status)
+ }
+ 
+ /// Add the parent environments' site packages to an ephemeral environment.
+@@ -1389,6 +1449,8 @@ pub enum RunCommand {
+     PythonRemote(tempfile::NamedTempFile, Vec<OsString>),
+     /// Execute an external command.
+     External(OsString, Vec<OsString>),
++    /// Execute the commands of a task defined in `tool.uv.tasks`, in order.
++    Task(Vec<TaskStep>),
+     /// Execute an empty command (in practice, `python` with no arguments).
+     Empty,
+ }
+@@ -1606,7 +1668,15 @@ impl ParsedRunCommand {
+ impl RunCommand {
+     /// Read any inline PEP 723 metadata associated with this command target.
+     async fn read_pep723_item(&self) -> Result<Option<Pep723Item>, Pep723Error> {
+-        match self {
++        // A task that only runs a script is the same as running that script.
++        let target = match self {
++            Self::Task(steps) => match steps.as_slice() {
++                [step] => &step.command,
++                _ => return Ok(None),
++            },
++            target => target,
++        };
++        match target {
+             Self::PythonScript(script, _) | Self::PythonGuiScript(script, _) => {
+                 match Pep723Script::read(script).await {
+                     Ok(Some(script)) => Ok(Some(Pep723Item::Script(script))),
+@@ -1626,6 +1696,7 @@ impl RunCommand {
+             | Self::PythonModule(..)
+             | Self::PythonRemote(..)
+             | Self::External(..)
++            | Self::Task(..)
+             | Self::Empty => Ok(None),
+         }
+     }
+@@ -1658,6 +1729,9 @@ impl RunCommand {
+                 }
+             }
+             Self::External(executable, _) => executable.to_string_lossy(),
++            Self::Task(steps) => steps.first().map_or(Cow::Borrowed("task"), |step| {
++                Cow::Borrowed(step.name.as_str())
++            }),
+         }
+     }
+ 
+@@ -1782,6 +1856,7 @@ impl RunCommand {
+                 process.args(args);
+                 process
+             }
++            Self::Task(_) => unreachable!("the commands of a task are run one at a time"),
+             Self::Empty => Command::new(interpreter.sys_executable()),
+         }
+     }
+@@ -1799,6 +1874,7 @@ impl RunCommand {
+             | Self::PythonGuiStdin(..)
+             | Self::PythonRemote(..)
+             | Self::External(..)
++            | Self::Task(..)
+             | Self::Empty => None,
+         };
+         // The parent is `Some("")` for bare filenames.
+@@ -1860,6 +1936,15 @@ impl std::fmt::Display for RunCommand {
+                 }
+                 Ok(())
+             }
++            Self::Task(steps) => {
++                for (index, step) in steps.iter().enumerate() {
++                    if index > 0 {
++                        write!(f, ", then ")?;
++                    }
++                    write!(f, "{}", step.command)?;
++                }
++                Ok(())
++            }
+             Self::Empty => {
+                 write!(f, "python")?;
+                 Ok(())
+diff --git a/crates/uv-project-commands/src/tasks.rs b/crates/uv-project-commands/src/tasks.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7cf9078538eb2a19617a6fc724ce19e5d17db3a6
+--- /dev/null
++++ b/crates/uv-project-commands/src/tasks.rs
+@@ -0,0 +1,237 @@
++//! Tasks defined in `[tool.uv.tasks]`, for `uv run <task>`.
++
++use std::collections::BTreeMap;
++use std::ffi::OsString;
++use std::path::{Path, PathBuf};
++
++use anyhow::{Context, bail};
++
++use uv_workspace::Workspace;
++use uv_workspace::tasks::{Task, TaskCommand, Tasks};
++
++use crate::run::{ParsedRunCommand, RunCommand};
++
++/// One command of a task, ready to run.
++#[derive(Debug)]
++pub struct TaskStep {
++    /// The name of the task the command comes from.
++    pub(crate) name: String,
++    pub(crate) command: RunCommand,
++    pub(crate) env: BTreeMap<String, String>,
++    /// The directory of the `pyproject.toml` that defines the task.
++    pub(crate) root: PathBuf,
++}
++
++/// The tasks visible from a directory: those of the closest workspace member, then those of the
++/// workspace root.
++fn scopes<'a>(workspace: &'a Workspace, directory: &Path) -> Vec<(&'a Path, &'a Tasks)> {
++    let member = workspace
++        .packages()
++        .values()
++        .filter(|member| directory.starts_with(member.root()))
++        .max_by_key(|member| member.root().components().count())
++        .map(|member| (member.root().as_path(), member.pyproject_toml()));
++    let root = (
++        workspace.install_path().as_path(),
++        workspace.pyproject_toml(),
++    );
++
++    let mut scopes: Vec<(&Path, &Tasks)> = Vec::new();
++    for (path, pyproject) in member.into_iter().chain(std::iter::once(root)) {
++        if let Some(tasks) = pyproject.tasks()
++            && scopes.iter().all(|(seen, _)| *seen != path)
++        {
++            scopes.push((path, tasks));
++        }
++    }
++    scopes
++}
++
++/// List the tasks visible from a directory, with their descriptions.
++pub(crate) fn list<'a>(
++    workspace: &'a Workspace,
++    directory: &Path,
++) -> BTreeMap<&'a str, Option<&'a str>> {
++    let mut tasks = BTreeMap::new();
++    for (_, scope) in scopes(workspace, directory) {
++        for (name, task) in scope {
++            tasks.entry(name.as_str()).or_insert_with(|| task.help());
++        }
++    }
++    tasks
++}
++
++/// Replace a command by the task of the same name, if there is one.
++///
++/// Only a target that uv would otherwise look up as an external command can be a task: `python`,
++/// an existing script, a URL and `-` keep their meaning.
++pub fn expand(
++    command: ParsedRunCommand,
++    workspace: &Workspace,
++    directory: &Path,
++) -> anyhow::Result<ParsedRunCommand> {
++    let ParsedRunCommand::Ready(RunCommand::External(target, args)) = &command else {
++        return Ok(command);
++    };
++    let Some(name) = target.to_str() else {
++        return Ok(command);
++    };
++    for (root, tasks) in scopes(workspace, directory) {
++        if tasks.contains_key(name) {
++            let mut steps = Vec::new();
++            collect(name, args, tasks, root, &mut Vec::new(), &mut steps)?;
++            return Ok(ParsedRunCommand::Ready(RunCommand::Task(steps)));
++        }
++    }
++    Ok(command)
++}
++
++/// Add the commands of a task to `steps`, following chains.
++fn collect<'a>(
++    name: &'a str,
++    args: &[OsString],
++    tasks: &'a Tasks,
++    root: &Path,
++    parents: &mut Vec<&'a str>,
++    steps: &mut Vec<TaskStep>,
++) -> anyhow::Result<()> {
++    let Some(task) = tasks.get(name) else {
++        bail!(
++            "Task `{}` runs `{name}`, which is not a task in `tool.uv.tasks`",
++            parents.last().copied().unwrap_or_default()
++        );
++    };
++    if parents.contains(&name) {
++        parents.push(name);
++        bail!("Task `{name}` runs itself: {}", parents.join(" -> "));
++    }
++
++    let (command, env) = match task {
++        Task::Command(command) => (command, BTreeMap::new()),
++        Task::Table(table) => (&table.cmd, table.env.clone()),
++        Task::Chain(chain) => {
++            if !args.is_empty() {
++                bail!("Task `{name}` runs several tasks, so it does not accept arguments");
++            }
++            if chain.chain.is_empty() {
++                bail!("Task `{name}` has an empty `chain`");
++            }
++            parents.push(name);
++            for next in &chain.chain {
++                collect(next, &[], tasks, root, parents, steps)?;
++            }
++            parents.pop();
++            return Ok(());
++        }
++    };
++
++    let words = match command {
++        TaskCommand::Args(words) => words.clone(),
++        TaskCommand::Line(line) => {
++            split(line).with_context(|| format!("Invalid command for task `{name}`"))?
++        }
++    };
++    let Some((program, rest)) = words
++        .split_first()
++        .filter(|(program, _)| !program.is_empty())
++    else {
++        bail!("Task `{name}` has an empty command");
++    };
++
++    // Tasks run from the directory that defines them, so that is where a script is looked up.
++    let local = root.join(program);
++    let program = if local.exists() && program.contains(['.', '/', '\\']) {
++        local.into_os_string()
++    } else {
++        OsString::from(program)
++    };
++    let words = std::iter::once(program)
++        .chain(rest.iter().map(OsString::from))
++        .chain(args.iter().cloned())
++        .collect::<Vec<_>>();
++    let ParsedRunCommand::Ready(command) =
++        ParsedRunCommand::from_args(&words, false, false, false)?
++    else {
++        bail!("Task `{name}` runs a remote script, which is not supported");
++    };
++    steps.push(TaskStep {
++        name: name.to_string(),
++        command,
++        env,
++        root: root.to_path_buf(),
++    });
++    Ok(())
++}
++
++/// Split a command line into arguments.
++///
++/// Quotes group words, and a backslash escapes a quote, a space or another backslash. Any other
++/// backslash is kept, so that Windows paths work. The command does not run in a shell: an
++/// unquoted shell operator is an error, rather than an argument the program would misread.
++fn split(line: &str) -> anyhow::Result<Vec<String>> {
++    let mut words = Vec::new();
++    let mut word: Option<String> = None;
++    let mut quote: Option<char> = None;
++    let mut chars = line.chars().peekable();
++
++    while let Some(char) = chars.next() {
++        match (char, quote) {
++            (char, Some(open)) if char == open => quote = None,
++            ('\\', None | Some('"'))
++                if chars.peek().is_some_and(|next| {
++                    matches!(next, '"' | '\\') || (quote.is_none() && matches!(next, '\'' | ' '))
++                }) =>
++            {
++                word.get_or_insert_default().extend(chars.next());
++            }
++            ('"' | '\'', None) => {
++                quote = Some(char);
++                word.get_or_insert_default();
++            }
++            (char, None) if char.is_whitespace() => words.extend(word.take()),
++            ('|' | '&' | ';' | '<' | '>', None) => bail!(
++                "`{char}` needs a shell, and tasks do not run in one; use a `chain` of tasks, quote it, or run a shell, e.g., `[\"sh\", \"-c\", \"...\"]`"
++            ),
++            (char, _) => word.get_or_insert_default().push(char),
++        }
++    }
++    if let Some(quote) = quote {
++        bail!("missing closing {quote}");
++    }
++    words.extend(word);
++    Ok(words)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::split;
++
++    #[test]
++    fn split_words() {
++        let cases: &[(&str, &[&str])] = &[
++            ("pytest  -q tests", &["pytest", "-q", "tests"]),
++            (
++                r#"echo "a b" 'c d' e"f g""#,
++                &["echo", "a b", "c d", "ef g"],
++            ),
++            (r#"echo "" ''"#, &["echo", "", ""]),
++            (
++                r#"echo a\ b \"c\" "d\"e""#,
++                &["echo", "a b", "\"c\"", "d\"e"],
++            ),
++            (r"tools\run.exe 'a\b'", &[r"tools\run.exe", r"a\b"]),
++            ("echo 'a && b' \"c | d\"", &["echo", "a && b", "c | d"]),
++            ("  ", &[]),
++        ];
++        for (line, expected) in cases {
++            assert_eq!(&split(line).unwrap(), expected, "{line}");
++        }
++    }
++
++    #[test]
++    fn split_errors() {
++        for line in ["a && b", "a | b", "a; b", "a > b", "echo 'a", "echo \"a"] {
++            assert!(split(line).is_err(), "{line}");
++        }
++    }
++}
+diff --git a/crates/uv-settings/src/lib.rs b/crates/uv-settings/src/lib.rs
+index 27c39e10bdf3a478ef1d2fa03f9a74e474d77128..820a0b74324cecf04d7d5b528519a0aad51dec29 100644
+--- a/crates/uv-settings/src/lib.rs
++++ b/crates/uv-settings/src/lib.rs
+@@ -441,6 +441,7 @@ fn validate_uv_toml(path: &Path, parsed: ParsedOptions) -> Result<Options, Error
+         workspace,
+         sources,
+         dev_dependencies,
++        tasks,
+         default_groups,
+         dependency_groups,
+         managed,
+@@ -464,6 +465,9 @@ fn validate_uv_toml(path: &Path, parsed: ParsedOptions) -> Result<Options, Error
+             "dev-dependencies",
+         ));
+     }
++    if tasks.is_some() {
++        return Err(Error::PyprojectOnlyField(path.to_path_buf(), "tasks"));
++    }
+     if default_groups.is_some() {
+         return Err(Error::PyprojectOnlyField(
+             path.to_path_buf(),
+@@ -603,6 +607,7 @@ fn warn_uv_toml_masked_fields(options: &Options) {
+         workspace: _,
+         sources: _,
+         dev_dependencies: _,
++        tasks: _,
+         default_groups: _,
+         dependency_groups: _,
+         managed: _,
+diff --git a/crates/uv-settings/src/settings.rs b/crates/uv-settings/src/settings.rs
+index 9718bb756556e16d3550b67be7411aaded4039f2..052b8a330c076c8aab37b84e52935304c0dfe115 100644
+--- a/crates/uv-settings/src/settings.rs
++++ b/crates/uv-settings/src/settings.rs
+@@ -185,6 +185,9 @@ pub struct Options {
+     #[cfg_attr(feature = "schemars", schemars(skip))]
+     pub(crate) dev_dependencies: Option<serde::de::IgnoredAny>,
+ 
++    #[cfg_attr(feature = "schemars", schemars(skip))]
++    pub(crate) tasks: Option<serde::de::IgnoredAny>,
++
+     #[cfg_attr(feature = "schemars", schemars(skip))]
+     pub(crate) default_groups: Option<serde::de::IgnoredAny>,
+ 
+@@ -2734,6 +2737,7 @@ struct OptionsWire {
+     default_groups: Option<serde::de::IgnoredAny>,
+     dependency_groups: Option<serde::de::IgnoredAny>,
+     dev_dependencies: Option<serde::de::IgnoredAny>,
++    tasks: Option<serde::de::IgnoredAny>,
+ 
+     // Build backend
+     build_backend: Option<serde::de::IgnoredAny>,
+@@ -2822,6 +2826,7 @@ impl TryFrom<OptionsWire> for Options {
+             extra_build_dependencies,
+             extra_build_variables,
+             dev_dependencies,
++            tasks,
+             managed,
+             package,
+             add_bounds: bounds,
+@@ -2915,6 +2920,7 @@ impl TryFrom<OptionsWire> for Options {
+             workspace,
+             sources,
+             dev_dependencies,
++            tasks,
+             default_groups,
+             dependency_groups,
+             managed,
+diff --git a/crates/uv-workspace/src/lib.rs b/crates/uv-workspace/src/lib.rs
+index e133f0b5b2f9913eb596f31f6c7e8bbbb6244e11..931b4323c3d7e573c111ea4b509d952b2c768243 100644
+--- a/crates/uv-workspace/src/lib.rs
++++ b/crates/uv-workspace/src/lib.rs
+@@ -7,4 +7,5 @@ pub use workspace::{
+ 
+ pub mod dependency_groups;
+ pub mod pyproject;
++pub mod tasks;
+ mod workspace;
+diff --git a/crates/uv-workspace/src/pyproject.rs b/crates/uv-workspace/src/pyproject.rs
+index 156a876d7599e66e5ef17a899bafb97dd4d02f2c..870445b147e05754ede59f364a7d2bc88396f40f 100644
+--- a/crates/uv-workspace/src/pyproject.rs
++++ b/crates/uv-workspace/src/pyproject.rs
+@@ -13,6 +13,7 @@ use std::ops::Deref;
+ use std::path::{Path, PathBuf};
+ use std::str::FromStr;
+ 
++use crate::tasks::Tasks;
+ use glob::Pattern;
+ use itertools::Itertools;
+ use rustc_hash::{FxBuildHasher, FxHashSet};
+@@ -95,6 +96,11 @@ pub struct PyProjectToml {
+ }
+ 
+ impl PyProjectToml {
++    /// Returns the tasks defined in `tool.uv.tasks`.
++    pub fn tasks(&self) -> Option<&Tasks> {
++        self.tool.as_ref()?.uv.as_ref()?.tasks.as_ref()
++    }
++
+     /// Return whether this manifest explicitly defines a workspace root.
+     pub fn is_workspace_root(&self) -> bool {
+         self.tool
+@@ -827,6 +833,29 @@ pub struct ToolUv {
+     )]
+     pub(crate) conflicts: Option<SchemaConflicts>,
+ 
++    /// Tasks to run with `uv run <name>`.
++    ///
++    /// A task is a command, given as a string or as a list of strings; a table with a `cmd` and,
++    /// optionally, `env` and `help`; or a table with a `chain` of other tasks, which run in order
++    /// until one fails.
++    ///
++    /// Tasks run in the project environment, from the directory of the `pyproject.toml` that
++    /// defines them. They do not run in a shell. Extra arguments are passed to the command. In a
++    /// workspace, the tasks of the current member are used first, then those of the root.
++    #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
++    #[option(
++        default = "{}",
++        value_type = "dict",
++        example = r#"
++            [tool.uv.tasks]
++            test = "pytest -q"
++            lint = ["ruff", "check", "."]
++            serve = { cmd = "flask run", env = { FLASK_DEBUG = "1" }, help = "Start the server" }
++            ci = { chain = ["lint", "test"] }
++        "#
++    )]
++    pub(crate) tasks: Option<Tasks>,
++
+     // Only exists on this type for schema and docs generation, the build backend settings are
+     // never merged in a workspace and read separately by the backend code.
+     /// Configuration for the uv build backend.
+diff --git a/crates/uv-workspace/src/tasks.rs b/crates/uv-workspace/src/tasks.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..44df93eae1332c4b550c615b15eef7cf16f9c810
+--- /dev/null
++++ b/crates/uv-workspace/src/tasks.rs
+@@ -0,0 +1,75 @@
++use std::collections::BTreeMap;
++
++use serde::Deserialize;
++#[cfg(test)]
++use serde::Serialize;
++
++/// The tasks defined in `[tool.uv.tasks]`, by name.
++pub type Tasks = BTreeMap<String, Task>;
++
++/// A task that can be run with `uv run <name>`.
++#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
++#[cfg_attr(test, derive(Serialize))]
++#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
++#[serde(
++    untagged,
++    expecting = "a task must be a command (a string or a list of strings), a table with a `cmd`, or a table with a `chain`"
++)]
++pub enum Task {
++    /// A command, e.g., `"pytest -q"` or `["pytest", "-q"]`.
++    Command(TaskCommand),
++    /// A command with options.
++    Table(TaskTable),
++    /// A list of other tasks to run in order.
++    Chain(TaskChain),
++}
++
++impl Task {
++    /// The description of the task, if it has one.
++    pub fn help(&self) -> Option<&str> {
++        match self {
++            Self::Command(_) => None,
++            Self::Table(table) => table.help.as_deref(),
++            Self::Chain(chain) => chain.help.as_deref(),
++        }
++    }
++}
++
++/// The command of a task.
++#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
++#[cfg_attr(test, derive(Serialize))]
++#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
++#[serde(untagged)]
++pub enum TaskCommand {
++    /// A single string, split into arguments like a shell would, but not run in a shell.
++    Line(String),
++    /// The program and its arguments.
++    Args(Vec<String>),
++}
++
++/// A command with options.
++#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
++#[cfg_attr(test, derive(Serialize))]
++#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
++#[serde(deny_unknown_fields, rename_all = "kebab-case")]
++pub struct TaskTable {
++    /// The command to run.
++    pub cmd: TaskCommand,
++    /// Environment variables to set for the command.
++    #[serde(default)]
++    pub env: BTreeMap<String, String>,
++    /// A description, shown by `uv run` when no command is given.
++    pub help: Option<String>,
++}
++
++/// A list of other tasks to run in order, stopping at the first one that fails.
++#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
++#[cfg_attr(test, derive(Serialize))]
++#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
++#[serde(deny_unknown_fields, rename_all = "kebab-case")]
++pub struct TaskChain {
++    /// The names of the tasks to run.
++    pub chain: Vec<String>,
++    /// A description, shown by `uv run` when no command is given.
++    pub help: Option<String>,
++}
+diff --git a/crates/uv/src/lib.rs b/crates/uv/src/lib.rs
+index 09b8e3197c0f80a2bc06470891d37f8344303c1e..caf3c87684988459224c366883f597f038fcfef1 100644
+--- a/crates/uv/src/lib.rs
++++ b/crates/uv/src/lib.rs
+@@ -347,6 +347,31 @@ pub async fn run(cli: Cli, global_initialization: GlobalInitialization) -> Resul
+         project.combine(user).combine(system)
+     };
+ 
++    // If the target is the name of a task in `tool.uv.tasks`, use the commands of the task.
++    let parsed_run_command = if let Some(command) = parsed_run_command {
++        if let Commands::Project(project) = &*cli.command
++            && let ProjectCommand::Run(args) = &**project
++            && !args.no_project
++            && let Ok(workspace) = Workspace::discover(
++                &project_dir,
++                &DiscoveryOptions::default(),
++                &discovery_cache,
++                &workspace_cache,
++            )
++            .await
++        {
++            Some(uv_project_commands::tasks::expand(
++                command,
++                &workspace,
++                &project_dir,
++            )?)
++        } else {
++            Some(command)
++        }
++    } else {
++        None
++    };
++
+     // If the target is a remote script, download it.
+     // If the target is a PEP 723 script, parse it.
+     let (run_script, run_command) = if let Some(parsed_run_command) = parsed_run_command {
+diff --git a/crates/uv/tests/project/run.rs b/crates/uv/tests/project/run.rs
+index a985dfe8badd7a27d4e4b8f78e993fe61363ca13..780cd29649aa25830f965f77c36a114acc635e7a 100644
+--- a/crates/uv/tests/project/run.rs
++++ b/crates/uv/tests/project/run.rs
+@@ -8158,3 +8158,68 @@ fn run_waits_for_child_after_ctrl_break() -> Result<()> {
+ 
+     Ok(())
+ }
++
++/// Run tasks defined in `tool.uv.tasks`.
++#[test]
++fn run_task() -> Result<()> {
++    let context = uv_test::test_context!("3.12");
++
++    context
++        .temp_dir
++        .child("pyproject.toml")
++        .write_str(indoc! { r#"
++        [project]
++        name = "project"
++        version = "0.1.0"
++        requires-python = ">=3.12"
++
++        [tool.uv.tasks]
++        show = { cmd = "python main.py 'a b'", env = { MODE = "dev" }, help = "Show the arguments" }
++        fail = ["python", "-c", "raise SystemExit(3)"]
++        ci = { chain = ["show", "fail", "show"] }
++        loop = { chain = ["loop"] }
++        shell = "echo a && echo b"
++    "#})?;
++    context.temp_dir.child("main.py").write_str(indoc! { r#"
++        import os, sys
++        print(sys.argv[1:], os.environ["MODE"])
++    "#})?;
++    let nested = context.temp_dir.child("nested");
++    nested.create_dir_all()?;
++
++    // Extra arguments are passed on, and the task runs from the project root.
++    let assert = context
++        .run()
++        .arg("show")
++        .arg("--flag")
++        .current_dir(&nested)
++        .assert()
++        .success();
++    assert_eq!(
++        String::from_utf8_lossy(&assert.get_output().stdout).trim(),
++        "['a b', '--flag'] dev"
++    );
++
++    // A chain stops at the first failure, and returns its exit code.
++    let assert = context.run().arg("ci").assert().code(3);
++    assert_eq!(
++        String::from_utf8_lossy(&assert.get_output().stdout).trim(),
++        "['a b'] dev"
++    );
++
++    for (task, message) in [
++        ("loop", "Task `loop` runs itself: loop -> loop"),
++        ("shell", "needs a shell"),
++    ] {
++        let assert = context.run().arg(task).assert().failure();
++        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
++        assert!(stderr.contains(message), "{stderr}");
++    }
++
++    // Without a command, the tasks are listed.
++    let assert = context.run().assert().failure();
++    let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
++    assert!(stdout.contains("- show: Show the arguments"), "{stdout}");
++
++    Ok(())
++}
+diff --git a/docs/concepts/projects/run.md b/docs/concepts/projects/run.md
+index 7c116082375c6d1e71b5fb4a9a7eca85b245ab67..8a00a86be61b08e92540fbacfbfdc45d2fdbc6c2 100644
+--- a/docs/concepts/projects/run.md
++++ b/docs/concepts/projects/run.md
+@@ -22,6 +22,38 @@ $ # Running a `bash` script that requires the project to be available
+ $ uv run bash scripts/foo.sh
+ ```
+ 
++## Defining tasks
++
++Commands you use often can be given a name in `[tool.uv.tasks]`, then run with `uv run <name>`:
++
++```toml title="pyproject.toml"
++[tool.uv.tasks]
++test = "pytest -q"
++lint = ["ruff", "check", "."]
++serve = { cmd = "flask run", env = { FLASK_DEBUG = "1" }, help = "Start the server" }
++ci = { chain = ["lint", "test"] }
++```
++
++```console
++$ uv run test
++$ uv run test -k login    # extra arguments are passed to the command
++$ uv run ci               # runs `lint`, then `test` if `lint` succeeded
++```
++
++`uv run` without a command lists the tasks.
++
++Tasks run in the project environment, from the directory of the `pyproject.toml` that defines them.
++In a workspace, the tasks of the current member are used first, then those of the workspace root.
++
++A task takes precedence over a command of the same name, but not over `python` or an existing script.
++
++Tasks do not run in a shell, so they work the same way on every platform: variables are not
++expanded, and operators such as `&&` and `|` are an error. To use a shell, name it:
++`["sh", "-c", "..."]`.
++
++A script with [inline metadata](../../guides/scripts.md#declaring-script-dependencies) uses its own
++dependencies when it is the only command of the task, but not as part of a `chain`.
++
+ ## Requesting additional dependencies
+ 
+ Additional dependencies or different versions of dependencies can be requested per invocation.
+diff --git a/uv.schema.json b/uv.schema.json
+index 9b98dabaaeb8e4e75ab5be1692cc8234b70dab22..e61bf570fa3969825ab65d5b815d27a7a12737b4 100644
+--- a/uv.schema.json
++++ b/uv.schema.json
+@@ -731,6 +731,16 @@
+         "null"
+       ]
+     },
++    "tasks": {
++      "description": "Tasks to run with `uv run <name>`.\n\nA task is a command, given as a string or as a list of strings; a table with a `cmd` and,\noptionally, `env` and `help`; or a table with a `chain` of other tasks, which run in order\nuntil one fails.\n\nTasks run in the project environment, from the directory of the `pyproject.toml` that\ndefines them. They do not run in a shell. Extra arguments are passed to the command. In a\nworkspace, the tasks of the current member are used first, then those of the root.",
++      "type": [
++        "object",
++        "null"
++      ],
++      "additionalProperties": {
++        "$ref": "#/definitions/Task"
++      }
++    },
+     "torch-backend": {
+       "description": "The backend to use when fetching packages in the PyTorch ecosystem.\n\nWhen set, uv will ignore the configured index URLs for packages in the PyTorch ecosystem,\nand will instead use the defined backend.\n\nFor example, when set to `cpu`, uv will use the CPU-only PyTorch index; when set to `cu126`,\nuv will use the PyTorch index for CUDA 12.6.\n\nThe `auto` mode will attempt to detect the appropriate PyTorch index based on the currently\ninstalled CUDA drivers.\n\nThis setting is only respected by `uv pip` commands.\n\nThis option is in preview and may change in any future release.",
+       "anyOf": [
+@@ -3294,6 +3304,108 @@
+         }
+       ]
+     },
++    "Task": {
++      "description": "A task that can be run with `uv run <name>`.",
++      "anyOf": [
++        {
++          "description": "A command, e.g., `\"pytest -q\"` or `[\"pytest\", \"-q\"]`.",
++          "allOf": [
++            {
++              "$ref": "#/definitions/TaskCommand"
++            }
++          ]
++        },
++        {
++          "description": "A command with options.",
++          "allOf": [
++            {
++              "$ref": "#/definitions/TaskTable"
++            }
++          ]
++        },
++        {
++          "description": "A list of other tasks to run in order.",
++          "allOf": [
++            {
++              "$ref": "#/definitions/TaskChain"
++            }
++          ]
++        }
++      ]
++    },
++    "TaskChain": {
++      "description": "A list of other tasks to run in order, stopping at the first one that fails.",
++      "type": "object",
++      "properties": {
++        "chain": {
++          "description": "The names of the tasks to run.",
++          "type": "array",
++          "items": {
++            "type": "string"
++          }
++        },
++        "help": {
++          "description": "A description, shown by `uv run` when no command is given.",
++          "type": [
++            "string",
++            "null"
++          ]
++        }
++      },
++      "additionalProperties": false,
++      "required": [
++        "chain"
++      ]
++    },
++    "TaskCommand": {
++      "description": "The command of a task.",
++      "anyOf": [
++        {
++          "description": "A single string, split into arguments like a shell would, but not run in a shell.",
++          "type": "string"
++        },
++        {
++          "description": "The program and its arguments.",
++          "type": "array",
++          "items": {
++            "type": "string"
++          }
++        }
++      ]
++    },
++    "TaskTable": {
++      "description": "A command with options.",
++      "type": "object",
++      "properties": {
++        "cmd": {
++          "description": "The command to run.",
++          "allOf": [
++            {
++              "$ref": "#/definitions/TaskCommand"
++            }
++          ]
++        },
++        "env": {
++          "description": "Environment variables to set for the command.",
++          "type": "object",
++          "additionalProperties": {
++            "type": "string"
++          },
++          "default": {}
++        },
++        "help": {
++          "description": "A description, shown by `uv run` when no command is given.",
++          "type": [
++            "string",
++            "null"
++          ]
++        }
++      },
++      "additionalProperties": false,
++      "required": [
++        "cmd"
++      ]
++    },
+     "ToolUvDependencyGroups": {
+       "type": "object",
+       "additionalProperties": {
