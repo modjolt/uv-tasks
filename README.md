@@ -45,7 +45,7 @@ ci = { chain = ["lint", "test"] }
 - A task runs in the project's environment, from the folder of the `pyproject.toml` that defines it, also when you are in a subfolder.
 - In a workspace, the tasks of the current member come first, then those of the root.
 
-**What it does not do.** Tasks do not run in a shell: variables are not expanded, and `&&` or `|` in a command is an error that says what to use instead. There are no task dependencies, parallel runs or file watching. A task wins over an installed command with the same name, but not over `python` or an existing script. An ordinary uv does not know `tool.uv.tasks`: it warns about the setting, and people on your team without this mod cannot run the tasks.
+**What it does not do.** Tasks do not run in a shell: variables are not expanded, and `&&` or `|` in a command is an error that says what to use instead. There are no task dependencies, parallel runs or file watching. A task wins over an installed command with the same name, but not over `python` or an existing script. An ordinary uv does not know `tool.uv.tasks`: it prints a warning and may skip the other uv settings in that `pyproject.toml`. Keep that in mind before you commit tasks to a project you share.
 
 **Without ModJolt.** It is an ordinary patch. With Rust installed:
 
@@ -72,7 +72,7 @@ This builds a separate uv in that folder. The uv you have installed is not chang
 | macOS | Native. | 2026-12-16, on a Mac, with ModJolt 0.4.0-rc.6. Code: uv 0.13.16, mod tree `55f6cda6212540762106d9ffe5ba4fc0c87c9645`. Evidence: `uv-tasks/images/uv-tasks.png` in that tree. Checks: `tasks-run` and `stock-unchanged`. |
 | Linux | The app can run on Linux. | Not recorded. |
 
-Builds uv with Cargo (Rust toolchain needed). The checks need Python 3.8 or newer.
+No Node.js requirement. Builds uv with Cargo (Rust toolchain needed). The checks need Python 3.8 or newer.
 
 ## Licence
 
