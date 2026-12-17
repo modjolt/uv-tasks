@@ -5,8 +5,6 @@
 
 **Official ModJolt mod.** Not endorsed by Astral or the uv project.
 
-**Runs on macOS.** Not tried on Linux yet. Builds uv with Cargo (Rust toolchain needed).
-
 ![A pyproject.toml with three tasks, test, lint and ci, next to a terminal where uv run ci runs lint and then test, and uv run test -k empty passes the extra arguments to pytest](images/uv-tasks.png)
 
 Give your project's commands a name in `pyproject.toml` and run them with `uv run <name>`, the way `npm run` does. For [uv](https://github.com/astral-sh/uv) **0.13.16**.
@@ -16,6 +14,8 @@ Using `uv run` as a task runner is the open request with the most votes in uv's 
 **Asked for in** [uv #5903](https://github.com/astral-sh/uv/issues/5903).
 
 ## Install
+
+**Runs on macOS.** Not tried on Linux yet. Builds uv with Cargo (Rust toolchain needed).
 
 **1.** Once, in Claude Code:
 
