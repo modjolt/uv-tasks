@@ -5,7 +5,7 @@
 
 **Official ModJolt mod.** Not endorsed by Astral or the uv project.
 
-**Runs on macOS.** Linux is not recorded. Builds uv with Cargo (Rust toolchain needed).
+**Runs on macOS.** Not tried on Linux yet. Builds uv with Cargo (Rust toolchain needed).
 
 ![A pyproject.toml with three tasks, test, lint and ci, next to a terminal where uv run ci runs lint and then test, and uv run test -k empty passes the extra arguments to pytest](images/uv-tasks.png)
 
