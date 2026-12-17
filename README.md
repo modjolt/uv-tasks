@@ -13,6 +13,8 @@ Give your project's commands a name in `pyproject.toml` and run them with `uv ru
 
 Using `uv run` as a task runner is the open request with the most votes in uv's repository: [724 votes](https://github.com/astral-sh/uv/issues/5903) (counted on 2026-12-16). In January 2025 a uv maintainer wrote there that its design is on their roadmap. This is not that design, and theirs may look different.
 
+**Asked for in** [uv #5903](https://github.com/astral-sh/uv/issues/5903).
+
 ## Install
 
 **1.** Once, in Claude Code:
