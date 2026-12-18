@@ -6,7 +6,7 @@ work=$(mktemp -d)
 case "$(uname -s)" in
   Linux) tar -xzf "$dist"/uv-tasks-linux-x64.tar.gz -C "$work"; uv="$work/uv" ;;
   Darwin) tar -xzf "$dist"/uv-tasks-macos-arm64.tar.gz -C "$work"; uv="$work/uv" ;;
-  *) unzip -q "$dist"/uv-tasks-windows-x64.zip -d "$work"; uv="$work/uv.exe" ;;
+  *) python -m zipfile -e "$dist"/uv-tasks-windows-x64.zip "$work"; uv="$work/uv.exe" ;;  # Windows runners have no unzip
 esac
 "$uv" --version | grep -q '^uv 0\.13\.16' || { echo "expected uv 0.13.16"; exit 1; }
 mkdir "$work/app" && cd "$work/app"
