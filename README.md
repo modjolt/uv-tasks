@@ -11,6 +11,14 @@ Give your project's commands a name in `pyproject.toml` and run them with `uv ru
 
 Using `uv run` as a task runner is the open request with the most votes in uv's repository: [724 votes](https://github.com/astral-sh/uv/issues/5903) (counted on 2026-12-16). In January 2025 a uv maintainer wrote there that its design is on their roadmap. This is not that design, and theirs may look different.
 
+**Get it.** Two files, `uv` and `uvx`, in a folder of your own; the uv you have stays as it is. On Linux x64:
+
+```bash
+mkdir -p ~/uv-tasks && curl -fsSL https://github.com/modjolt/uv-tasks/releases/download/v2/uv-tasks-linux-x64.tar.gz | tar xz -C ~/uv-tasks
+```
+
+Then run `~/uv-tasks/uv run <task>`. [All downloads](https://github.com/modjolt/uv-tasks/releases/latest): Linux x64, macOS (Intel; on Apple silicon it runs through Rosetta 2) and Windows x64.
+
 **Asked for in** [uv #5903](https://github.com/astral-sh/uv/issues/5903).
 
 ## Install
