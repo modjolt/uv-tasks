@@ -3,7 +3,7 @@
 <!-- modjolt:generated start -->
 <img src="images/modjolt-mark.png" alt="ModJolt" width="160">
 
-**Official ModJolt mod.** Not endorsed by Astral or the uv project.
+**Official [ModJolt](https://github.com/modjolt/modjolt) mod.** ModJolt: you describe the feature you want in an app, Claude Code builds it, and ModJolt keeps it working when the app updates. Not endorsed by Astral or the uv project.
 
 ![A pyproject.toml with three tasks, test, lint and ci, next to a terminal where uv run ci runs lint and then test, and uv run test -k empty passes the extra arguments to pytest](images/uv-tasks.png)
 
