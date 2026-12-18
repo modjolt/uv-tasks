@@ -84,7 +84,7 @@ This builds a separate uv in that folder. The uv you have installed is not chang
 | macOS | Native. | 2026-12-16, on a Mac, with ModJolt 0.4.0-rc.6. Code: uv 0.13.16, mod tree `55f6cda6212540762106d9ffe5ba4fc0c87c9645`. Evidence: `uv-tasks/images/uv-tasks.png` in that tree. Checks: `tasks-run` and `stock-unchanged`. |
 | Linux | The app can run on Linux. | Not recorded. |
 
-No Node.js requirement. Builds uv with Cargo (Rust toolchain needed). The checks need Python 3.8 or newer.
+No Node.js requirement. Builds uv with Cargo (Rust toolchain needed). The checks need Python 3.8 or newer. The download at the top needs neither Rust nor ModJolt.
 
 ## Licence
 
