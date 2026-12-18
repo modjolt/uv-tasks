@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, file: uv-tasks-linux-x64.tar.gz }
-          - { os: macos-26, target: aarch64-apple-darwin, file: uv-tasks-macos-arm64.tar.gz }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, file: uv-tasks-macos-x64.tar.gz }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, file: uv-tasks-windows-x64.zip }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04, macos-26, windows-2025]
+        os: [ubuntu-22.04, ubuntu-24.04, macos-15-intel, windows-2025]
     runs-on: ${{ matrix.os }}
     defaults:
       run: { shell: bash }

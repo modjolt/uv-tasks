@@ -5,7 +5,7 @@ Built from uv's source at commit `8787597ab4842eb878e819fd0620e74ea7188d1e` (0.1
 | File | For |
 |---|---|
 | `uv-tasks-linux-x64.tar.gz` | Linux, x64 (static, any distribution) |
-| `uv-tasks-macos-arm64.tar.gz` | macOS on Apple silicon |
+| `uv-tasks-macos-x64.tar.gz` | macOS, Intel. On Apple silicon it runs through Rosetta 2 |
 | `uv-tasks-windows-x64.zip` | Windows, x64 |
 
 Each holds `uv` and `uvx`. Put them in a folder of your own and run them from there; the uv you have stays as it is. Everything else is uv 0.13.16 as Astral released it.
